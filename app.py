@@ -158,14 +158,14 @@ brand_col, nav_col = st.columns([1.0, 3.4], vertical_alignment="center")
 with brand_col:
     st.markdown('<div class="top-brand">GOLFZON</div><div class="top-subtitle">Ritz-Carlton Mega Kuningan</div>', unsafe_allow_html=True)
 with nav_col:
-    pages = ["Ringkasan", "Evaluasi model", "Prediksi", "Audit data"]
-    if "active_page" not in st.session_state:
+    pages = ["Ringkasan", "Pola keramaian"]
+    if st.session_state.get("active_page") not in pages:
         st.session_state.active_page = "Ringkasan"
 
     def select_page(page_name: str) -> None:
         st.session_state.active_page = page_name
 
-    nav_buttons = st.columns(4, gap="small")
+    nav_buttons = st.columns(len(pages), gap="small")
     for nav_col_item, page_name in zip(nav_buttons, pages):
         with nav_col_item:
             st.button(
@@ -180,9 +180,9 @@ with nav_col:
 st.markdown("<hr style='margin:0.2rem 0 0.9rem;border:0;border-top:1px solid #e4e9e4'>", unsafe_allow_html=True)
 
 page_descriptions = {
-    "Ringkasan": "Ringkasan data, cakupan label, dan rekomendasi metode.",
+    "Ringkasan": "Gambaran tingkat keramaian dan waktu yang perlu diperhatikan.",
     "Evaluasi model": "Perbandingan performa model pada validasi waktu dan holdout.",
-    "Prediksi": "Contoh okupansi perkiraan per slot waktu dan fasilitas.",
+    "Pola keramaian": "Bandingkan perkiraan keramaian menurut fasilitas dan waktu.",
     "Audit data": "Temuan pemeriksaan kualitas pada sumber simulasi.",
 }
 if page != "Ringkasan":
@@ -247,113 +247,50 @@ if page != "Ringkasan":
     )
 
 if page == "Ringkasan":
-    period = meta.get("complete_simulation_calendar_assumption", ["—", "—"])
-    month_names = {1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "Mei", 6: "Jun", 7: "Jul", 8: "Agu", 9: "Sep", 10: "Okt", 11: "Nov", 12: "Des"}
-    def short_date(value):
-        try:
-            stamp = pd.Timestamp(value)
-            return f"{month_names[stamp.month]} {stamp.year}"
-        except (TypeError, ValueError):
-            return str(value)
-
     trend = primary.dropna(subset=["slot", "predicted_occupancy_pct"]).copy()
-    facility_summary = primary.groupby("facility", as_index=False).agg(
+    if trend.empty:
+        st.info("Belum ada hasil perkiraan keramaian yang dapat ditampilkan.")
+        st.stop()
+    facility_summary = trend.groupby("facility", as_index=False).agg(
         occupancy_pct=("predicted_occupancy_pct", "mean"),
-        expected_units=("predicted_units", "mean"),
+    ).sort_values("occupancy_pct", ascending=False)
+    avg_occupancy = float(trend["predicted_occupancy_pct"].mean())
+    busiest_facility = facility_summary.iloc[0]
+    peak = trend.loc[trend["predicted_occupancy_pct"].idxmax()]
+    peak_time = pd.Timestamp(peak["slot"])
+    month_names = {1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "Mei", 6: "Jun", 7: "Jul", 8: "Agu", 9: "Sep", 10: "Okt", 11: "Nov", 12: "Des"}
+    peak_label = f"{peak_time.day} {month_names[peak_time.month]} {peak_time.year}, pukul {peak_time:%H:%M}"
+
+    st.markdown('<div class="hero-kicker">GOLFZON · RITZ-CARLTON MEGA KUNINGAN</div><div class="hero-title">Pola keramaian<br>untuk membantu perencanaan</div>', unsafe_allow_html=True)
+    st.markdown('<div class="notice-strip">Angka berikut adalah perkiraan dari data simulasi. Gunakan sebagai bahan perencanaan awal; cek jadwal aktual sebelum mengambil keputusan booking.</div>', unsafe_allow_html=True)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Perkiraan okupansi rata-rata", percent(avg_occupancy))
+    m2.metric("Fasilitas dengan rata-rata tertinggi", str(busiest_facility["facility"]))
+    m3.metric("Waktu dengan perkiraan tertinggi", peak_time.strftime("%d %b · %H:%M"))
+
+    st.markdown("### Bagaimana pola keramaiannya?")
+    st.caption("Bandingkan perkiraan okupansi tiap fasilitas sepanjang waktu.")
+    fig = px.line(
+        trend.sort_values("slot"), x="slot", y="predicted_occupancy_pct", color="facility",
+        color_discrete_map={"GDR": "#343536", "ROUND": "#d6ad32", "VIP": "#668c7c"},
+        labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan okupansi (%)", "facility": "Fasilitas"},
     )
-    avg_occupancy = float(trend["predicted_occupancy_pct"].mean()) if not trend.empty else 0.0
-    peak = trend.loc[trend["predicted_occupancy_pct"].idxmax()] if not trend.empty else None
-    coverage_pct = 100 * known_targets / (known_targets + unknown_targets) if known_targets + unknown_targets else 0
-    st.markdown('<div class="hero-kicker">Golfzon · Ritz-Carlton Mega Kuningan</div><div class="hero-title">Selamat datang di<br>Dashboard Keramaian</div>', unsafe_allow_html=True)
-    left, spacer, stats = st.columns([1.35, .12, 1], vertical_alignment="center")
+    fig.update_traces(line={"width": 2.5})
+    fig.update_layout(height=390, margin={"l": 8, "r": 8, "t": 16, "b": 8}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", yaxis={"range": [0, 100], "ticksuffix": "%", "gridcolor": "#eeeae0"}, xaxis={"gridcolor": "rgba(0,0,0,0)"}, legend={"orientation": "h", "y": 1.08, "x": 0}, hovermode="x unified")
+    st.plotly_chart(fig, use_container_width=True)
+
+    left, right = st.columns([1, 1.2], gap="large")
     with left:
-        st.markdown(f'<div class="progress-label"><span>Slot berlabel</span><b>{coverage_pct:.1f}%</b></div><div class="progress-track"><span class="progress-dark" style="width:{coverage_pct:.1f}%"></span><span class="progress-gold" style="width:{100-coverage_pct:.1f}%"></span></div><div class="progress-label"><span>{id_number(known_targets)} slot berlabel dari {id_number(known_targets + unknown_targets)}</span><span>data simulasi</span></div>', unsafe_allow_html=True)
-    with stats:
-        a, b, c = st.columns(3)
-        for col, value, label in [
-            (a, id_number(source_records), "Catatan sumber"),
-            (b, f"{avg_occupancy:.0f}%", "Okupansi rata-rata"),
-            (c, id_number(unknown_targets), "Target kosong"),
-        ]:
-            with col:
-                st.markdown(f'<div class="mini-stat"><div class="value">{value}</div><div class="label">{label}</div></div>', unsafe_allow_html=True)
-
-    st.markdown('<div class="notice-strip">ⓘ Prediksi adalah perkiraan rata-rata unit terpakai, bukan ketersediaan booking aktual.</div>', unsafe_allow_html=True)
-    st.markdown('<div class="section-gap"></div>', unsafe_allow_html=True)
-    st.markdown("### Gambaran prediksi minggu contoh")
-    chart_col, gauge_col, insight_col = st.columns([1.55, .9, .9], gap="medium")
-    with chart_col:
-        st.markdown('<div class="feature-card"><h3>Tren okupansi per fasilitas</h3><div class="feature-sub">Perkiraan okupansi dari contoh jadwal</div></div>', unsafe_allow_html=True)
-        fig = px.area(
-            trend, x="slot", y="predicted_occupancy_pct", color="facility",
-            color_discrete_map={"GDR": "#343536", "ROUND": "#f2c94c", "VIP": "#85a69a"},
-            labels={"slot": "Tanggal dan jam", "predicted_occupancy_pct": "Okupansi perkiraan (%)", "facility": "Fasilitas"},
-        )
-        fig.update_traces(line={"width": 2.2}, fill="tozeroy", opacity=.32)
-        fig.update_layout(height=350, margin={"l": 8, "r": 8, "t": 12, "b": 8}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", legend={"orientation": "h", "y": 1.1, "x": 0}, yaxis={"range": [0, 100], "ticksuffix": "%", "gridcolor": "#eeeae0"}, xaxis={"gridcolor": "rgba(0,0,0,0)"}, hovermode="x unified")
-        with st.container():
-            st.plotly_chart(fig, use_container_width=True)
-    with gauge_col:
-        st.markdown('<div class="warm-card"><h3>Okupansi rata-rata</h3><div class="feature-sub">Ringkasan semua slot contoh</div></div>', unsafe_allow_html=True)
-        gauge = go.Figure(go.Indicator(mode="gauge+number", value=avg_occupancy, number={"suffix": "%", "font": {"size": 37, "color": "#202321"}}, gauge={"axis": {"range": [0, 100], "tickwidth": 0, "showticklabels": False}, "bar": {"color": "#f2c94c", "thickness": .24}, "bgcolor": "#f2efe4", "borderwidth": 0, "steps": [{"range": [0, 100], "color": "#f4f1e8"}]}))
-        gauge.update_layout(height=250, margin={"l": 12, "r": 12, "t": 14, "b": 0}, paper_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(gauge, use_container_width=True)
-        st.markdown(f'<div class="feature-sub" style="text-align:center;margin-top:-.5rem">Metode: <b>{html.escape(str(primary_model))}</b></div>', unsafe_allow_html=True)
-    with insight_col:
-        if peak is not None:
-            peak_label = f"{peak['facility']} · {peak['slot']:%d %b, %H:%M}"
-            peak_pct = float(peak["predicted_occupancy_pct"])
-        else:
-            peak_label, peak_pct = "Belum tersedia", 0
-        st.markdown(f'<div class="dark-card"><h3>Insight keramaian</h3><div class="soft">Puncak okupansi dalam contoh prediksi</div><div class="large">{peak_pct:.0f}%</div><div class="soft">{html.escape(peak_label)}</div><div class="rule"></div><div class="row"><span>Metode utama</span><b>{html.escape(str(primary_model))}</b></div><div class="row"><span>Model ML</span><b>{html.escape(str(ml_model))}</b></div><div class="row"><span>Slot belum berlabel</span><b>{id_number(unknown_targets)}</b></div><div class="soft" style="margin-top:.75rem">Angka prediksi bersifat simulasi dan bukan ketersediaan booking aktual.</div></div>', unsafe_allow_html=True)
-
-    st.markdown('<div class="section-gap"></div>', unsafe_allow_html=True)
-    lower_left, lower_mid, lower_right = st.columns([1, 1.25, 1], gap="medium")
-    with lower_left:
-        st.markdown('<div class="feature-card"><h3>Okupansi rata-rata fasilitas</h3><div class="feature-sub">Perbandingan antar fasilitas</div></div>', unsafe_allow_html=True)
-        facility_summary["facility"] = pd.Categorical(facility_summary["facility"], ["GDR", "ROUND", "VIP"], ordered=True)
-        facility_summary = facility_summary.sort_values("facility")
-        fig_facility = px.bar(facility_summary, x="facility", y="occupancy_pct", color="facility", color_discrete_map={"GDR": "#343536", "ROUND": "#f2c94c", "VIP": "#85a69a"}, labels={"facility": "Fasilitas", "occupancy_pct": "Okupansi (%)"})
-        fig_facility.update_layout(height=240, margin={"l": 8, "r": 8, "t": 10, "b": 4}, showlegend=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", yaxis={"range": [0, 100], "ticksuffix": "%", "gridcolor": "#eeeae0"}, xaxis={"title": None})
-        st.plotly_chart(fig_facility, use_container_width=True)
-    with lower_mid:
-        st.markdown('<div class="feature-card"><h3>Slot tersibuk dalam contoh</h3><div class="feature-sub">Waktu yang perlu diperhatikan pada jadwal prediksi</div></div>', unsafe_allow_html=True)
+        st.markdown("### Perbandingan fasilitas")
+        facility_display = facility_summary.rename(columns={"facility": "Fasilitas", "occupancy_pct": "Rata-rata okupansi (%)"})
+        st.dataframe(facility_display.round(1), use_container_width=True, hide_index=True, column_config={"Rata-rata okupansi (%)": st.column_config.ProgressColumn("Perkiraan okupansi", min_value=0, max_value=100, format="%.1f%%")})
+    with right:
+        st.markdown("### Waktu yang perlu diperhatikan")
         busiest = trend.nlargest(5, "predicted_occupancy_pct").copy()
-        busiest["slot"] = busiest["slot"].dt.strftime("%d %b · %H:%M")
-        busiest = busiest.rename(columns={"slot": "Waktu", "facility": "Fasilitas", "predicted_occupancy_pct": "Okupansi (%)"})
-        st.dataframe(busiest[["Waktu", "Fasilitas", "Okupansi (%)"]].round(1), use_container_width=True, hide_index=True)
-    with lower_right:
-        top_audit = audit.copy()
-        if "baris" in top_audit:
-            top_audit["baris"] = pd.to_numeric(top_audit["baris"], errors="coerce")
-            top_audit = top_audit.nlargest(3, "baris")
-        audit_lines = "".join(f'<div class="row"><span>{html.escape(str(row.get("pemeriksaan", "Audit")))}</span><b>{id_number(row.get("baris"))}</b></div>' for _, row in top_audit.iterrows())
-        st.markdown(f'<div class="warm-card"><h3>Kualitas data</h3><div class="feature-sub">Tiga pemeriksaan dengan temuan terbanyak</div><div style="margin-top:.65rem">{audit_lines or "Tidak ada ringkasan audit."}</div><div class="feature-sub" style="margin-top:.8rem">Baris berflag perlu ditinjau sesuai aturan pipeline.</div></div>', unsafe_allow_html=True)
-
-    st.markdown("### Cakupan target per fasilitas")
-    coverage = calendar.groupby("facility", dropna=False).agg(
-        slot_total=("target", "size"), slot_berlabel=("target", "count")
-    ).reset_index()
-    coverage["slot_tidak_diketahui"] = coverage["slot_total"] - coverage["slot_berlabel"]
-    coverage["cakupan_label_pct"] = 100 * coverage["slot_berlabel"] / coverage["slot_total"]
-    coverage = coverage.rename(columns={
-        "facility": "Fasilitas", "slot_total": "Jumlah slot", "slot_berlabel": "Berlabel",
-        "slot_tidak_diketahui": "Belum diketahui", "cakupan_label_pct": "Cakupan label (%)",
-    })
-    st.dataframe(
-        coverage.round({"Cakupan label (%)": 1}),
-        use_container_width=True,
-        hide_index=True,
-        column_config={"Cakupan label (%)": st.column_config.ProgressColumn(
-            "Cakupan label", min_value=0, max_value=100, format="%.1f%%"
-        )},
-    )
-
-    st.caption(
-        "Asumsi eksperimen: kapasitas GDR=6, ROUND=2, VIP=1; slot mulai pukul 09.00–22.00. "
-        "Slot target kosong dipertahankan sebagai belum diketahui, bukan diubah menjadi nol."
-    )
-
+        busiest["slot"] = busiest["slot"].dt.strftime("%d %b %Y · %H:%M")
+        busiest = busiest.rename(columns={"slot": "Tanggal dan waktu", "facility": "Fasilitas", "predicted_occupancy_pct": "Perkiraan okupansi (%)"})
+        st.dataframe(busiest[["Tanggal dan waktu", "Fasilitas", "Perkiraan okupansi (%)"]].round(1), use_container_width=True, hide_index=True)
+    st.caption(f"Perkiraan tertinggi pada contoh ini: fasilitas {busiest_facility['facility']} memiliki rata-rata {float(busiest_facility['occupancy_pct']):.1f}%, sementara puncak satu slot mencapai {float(peak['predicted_occupancy_pct']):.1f}% pada {peak_label}. Data bersifat simulasi, bukan status booking aktual.")
 elif page == "Evaluasi model":
     st.subheader("Evaluasi pada periode holdout")
     st.caption("Metrik ini berasal dari paket Colab. Holdout September–Oktober 2026 pernah digunakan pada eksperimen sebelumnya.")
@@ -383,40 +320,30 @@ elif page == "Evaluasi model":
     st.dataframe(shown[wanted].round(4), use_container_width=True, hide_index=True)
     st.info(f"Pilihan CV: {primary_model} sebagai metode keseluruhan; {ml_model} sebagai model ML.")
 
-elif page == "Prediksi":
-    st.subheader("Contoh prediksi okupansi")
-    choice = st.radio(
-        "Sumber prediksi",
-        ["Metode utama", "Model ML"],
-        horizontal=True,
-    )
-    selected = primary.copy() if choice == "Metode utama" else ml_forecast.copy()
-    st.caption(f"Metode yang ditampilkan: {primary_model if choice == 'Metode utama' else ml_model}. Ini contoh prediksi tersimpan di ZIP, bukan prediksi live.")
-
+elif page == "Pola keramaian":
+    st.subheader("Lihat pola keramaian")
+    st.caption("Pilih fasilitas dan rentang tanggal untuk melihat perkiraan okupansi. Angka ini berasal dari simulasi, bukan jadwal booking aktual.")
+    selected = primary.copy()
     facilities = sorted(selected["facility"].dropna().unique().tolist())
-    facility = st.selectbox("Fasilitas", facilities)
+    facility = st.selectbox("Pilih fasilitas", facilities)
     selected = selected[selected["facility"].eq(facility)].sort_values("slot")
     dates = selected["slot"].dt.date.dropna().unique().tolist()
     if dates:
-        date_range = st.date_input("Rentang tanggal", value=(min(dates), max(dates)))
+        date_range = st.date_input("Pilih rentang tanggal", value=(min(dates), max(dates)))
         if isinstance(date_range, tuple) and len(date_range) == 2:
             start_date, end_date = date_range
             selected = selected[selected["slot"].dt.date.between(start_date, end_date)]
-
     if selected.empty:
-        st.info("Tidak ada prediksi pada filter yang dipilih.")
+        st.info("Tidak ada perkiraan pada pilihan tersebut.")
     else:
-        chart = selected.set_index("slot")[["predicted_occupancy_pct"]]
-        st.line_chart(chart, y="predicted_occupancy_pct", y_label="Okupansi perkiraan (%)")
-        display_cols = [c for c in ["slot", "facility", "capacity", "predicted_units", "predicted_occupancy_pct", "label_kepadatan_rata_rata"] if c in selected]
-        selected = selected.rename(columns={
-            "slot": "Tanggal dan jam", "facility": "Fasilitas", "capacity": "Kapasitas",
-            "predicted_units": "Perkiraan unit terpakai", "predicted_occupancy_pct": "Perkiraan okupansi (%)",
-            "label_kepadatan_rata_rata": "Kategori keramaian",
-        })
-        display_cols = [c for c in ["Tanggal dan jam", "Fasilitas", "Kapasitas", "Perkiraan unit terpakai", "Perkiraan okupansi (%)", "Kategori keramaian"] if c in selected]
-        st.dataframe(selected[display_cols].round(2), use_container_width=True, hide_index=True)
-
+        average = float(selected["predicted_occupancy_pct"].mean())
+        peak = selected.loc[selected["predicted_occupancy_pct"].idxmax()]
+        a, b = st.columns(2)
+        a.metric("Perkiraan okupansi rata-rata", percent(average))
+        b.metric("Waktu paling ramai", pd.Timestamp(peak["slot"]).strftime("%d %b · %H:%M"))
+        fig = px.line(selected, x="slot", y="predicted_occupancy_pct", labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan okupansi (%)"})
+        fig.update_layout(yaxis={"range": [0, 100], "ticksuffix": "%"}, height=360)
+        st.plotly_chart(fig, use_container_width=True)
 elif page == "Audit data":
     st.subheader("Pemeriksaan kualitas data")
     st.caption("Flag membantu meninjau baris; tidak semua outlier berarti kesalahan dan tidak dihapus otomatis.")
@@ -445,3 +372,7 @@ with st.expander("Tentang dashboard dan batas penggunaan"):
         "operasional di sini adalah asumsi simulasi yang perlu dikonfirmasi sebelum penggunaan nyata."
     )
     st.caption(f"Versi paket: {meta.get('revision', 'tidak tercatat')} · Sumber: {meta.get('source_file', 'tidak tercatat')}")
+
+
+
+
