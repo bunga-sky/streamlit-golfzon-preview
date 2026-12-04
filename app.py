@@ -163,6 +163,27 @@ def percent(value) -> str:
         return "—"
 
 
+def forecast_quality(frame: pd.DataFrame) -> dict[str, int]:
+    """Count basic quality issues in the forecast file before showing its results."""
+    required = ["slot", "facility", "capacity", "predicted_units", "predicted_occupancy_pct"]
+    missing_columns = sum(column not in frame.columns for column in required)
+    if missing_columns:
+        return {"kolom wajib belum tersedia": missing_columns}
+
+    valid_capacity = frame["capacity"].gt(0)
+    comparable = valid_capacity & frame["predicted_units"].notna() & frame["predicted_occupancy_pct"].notna()
+    expected_pct = frame["predicted_units"].div(frame["capacity"].where(valid_capacity)).mul(100)
+    return {
+        "baris tanpa tanggal/waktu": int(frame["slot"].isna().sum()),
+        "baris tanpa tipe fasilitas": int(frame["facility"].isna().sum()),
+        "persentase di luar 0–100%": int((~frame["predicted_occupancy_pct"].between(0, 100)).sum()),
+        "kapasitas kosong atau tidak positif": int((frame["capacity"].isna() | frame["capacity"].le(0)).sum()),
+        "prediksi unit kosong atau negatif": int((frame["predicted_units"].isna() | frame["predicted_units"].lt(0)).sum()),
+        "persentase tidak cocok dengan unit/kapasitas": int((comparable & expected_pct.sub(frame["predicted_occupancy_pct"]).abs().gt(0.2)).sum()),
+        "slot fasilitas tercatat berulang": int(frame.duplicated(["slot", "facility"]).sum()),
+    }
+
+
 brand_col, nav_col = st.columns([1.0, 3.4], vertical_alignment="center")
 with brand_col:
     st.markdown('<div class="top-brand">GOLFZON</div><div class="top-subtitle">Ritz-Carlton Mega Kuningan</div>', unsafe_allow_html=True)
@@ -237,6 +258,7 @@ for frame in [primary, ml_forecast]:
     for col in ["capacity", "predicted_units", "predicted_occupancy_pct"]:
         if col in frame:
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
+quality_checks = forecast_quality(primary)
 for col in ["MAE", "RMSE", "R2", "MAE_okupansi_poin_persen", "perbaikan_MAE_vs_historis_pct"]:
     if col in metrics:
         metrics[col] = pd.to_numeric(metrics[col], errors="coerce")
@@ -279,6 +301,7 @@ if page == "Ringkasan":
 
     st.markdown("### Bagaimana pola keramaiannya?")
     st.caption("Grafik menunjukkan perkiraan bagian kapasitas yang digunakan dari waktu ke waktu.")
+    st.caption("Rata-rata di atas dihitung dari seluruh slot dan fasilitas dalam paket data.")
     fig = px.line(
         trend.sort_values("slot"), x="slot", y="predicted_occupancy_pct", color="facility",
         color_discrete_map={"GDR": "#343536", "ROUND": "#d6ad32", "VIP": "#668c7c"},
@@ -308,6 +331,7 @@ if page == "Ringkasan":
         )
         st.markdown(f'<div class="business-table">{busy_rows}</div>', unsafe_allow_html=True)
     st.caption(f"Perkiraan tertinggi pada contoh ini: fasilitas {busiest_facility['facility']} memiliki rata-rata {float(busiest_facility['occupancy_pct']):.1f}%, sementara puncak satu slot mencapai {float(peak['predicted_occupancy_pct']):.1f}% pada {peak_label}. Data bersifat simulasi, bukan status booking aktual.")
+    st.info("Saran penggunaan: tandai waktu dengan perkiraan tinggi untuk dipantau, lalu cocokkan dengan jadwal booking aktual sebelum mengatur operasional.")
 elif page == "Evaluasi model":
     st.subheader("Evaluasi pada periode holdout")
     st.caption("Metrik ini berasal dari paket Colab. Holdout September–Oktober 2026 pernah digunakan pada eksperimen sebelumnya.")
@@ -366,6 +390,20 @@ elif page == "Pola keramaian":
             f"{peak_time.strftime('%d-%m-%Y pukul %H:%M')}. Gunakan sebagai bahan perencanaan awal; "
             "cek jadwal aktual sebelum mengambil keputusan."
         )
+        export = selected[["slot", "facility", "capacity", "predicted_units", "predicted_occupancy_pct"]].copy()
+        export = export.rename(columns={
+            "slot": "Tanggal dan waktu", "facility": "Tipe fasilitas", "capacity": "Kapasitas unit",
+            "predicted_units": "Perkiraan unit terpakai", "predicted_occupancy_pct": "Perkiraan kapasitas terpakai (%)",
+        })
+        export["Tanggal dan waktu"] = export["Tanggal dan waktu"].dt.strftime("%Y-%m-%d %H:%M")
+        st.download_button(
+            "Unduh hasil untuk tim (CSV)",
+            data=export.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"perkiraan_keramaian_{facility.lower()}.csv",
+            mime="text/csv",
+            help="CSV berisi hasil sesuai fasilitas dan rentang tanggal yang dipilih.",
+        )
+        st.caption("Gunakan CSV ini untuk pembahasan dan perencanaan; angka tetap perlu dicocokkan dengan booking aktual.")
         fig = px.line(
             selected, x="slot", y="predicted_occupancy_pct",
             labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan kapasitas terpakai (%)"},
@@ -381,6 +419,16 @@ elif page == "Pola keramaian":
 elif page == "Audit data":
     st.subheader("Pemeriksaan kualitas data")
     st.caption("Flag membantu meninjau baris; tidak semua outlier berarti kesalahan dan tidak dihapus otomatis.")
+    quality_issues = sum(quality_checks.values())
+    if quality_issues == 0:
+        st.success("Pemeriksaan dasar pada file perkiraan tidak menemukan nilai kosong, persentase di luar batas, atau slot berulang.")
+    else:
+        st.warning(f"Ditemukan {quality_issues} temuan pada file perkiraan. Tinjau rinciannya sebelum hasil digunakan.")
+    st.dataframe(
+        pd.DataFrame([{"Pemeriksaan": name, "Jumlah temuan": count} for name, count in quality_checks.items()]),
+        use_container_width=True,
+        hide_index=True,
+    )
     if {"pemeriksaan", "baris", "persen", "penanganan"}.issubset(audit.columns):
         audit["baris"] = pd.to_numeric(audit["baris"], errors="coerce")
         audit["persen"] = pd.to_numeric(audit["persen"], errors="coerce")
