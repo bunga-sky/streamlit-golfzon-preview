@@ -94,6 +94,12 @@ st.markdown(
       [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p { color: #526158 !important; }
       [data-baseweb="select"] > div { background:#fffefa !important; color:#202622 !important; border-color:#dfe4dd !important; }
       [data-testid="stDateInput"] input { background:#fffefa !important; color:#202622 !important; }
+      .business-table { background:#fffefa; border:1px solid #e5e9e5; border-radius:14px; overflow:hidden; }
+      .business-row { display:grid; grid-template-columns:1fr auto; gap:.4rem .8rem; align-items:center; padding:.75rem .9rem; border-bottom:1px solid #edf0eb; color:#344139; font-size:.9rem; }
+      .business-row:last-child { border-bottom:0; }
+      .business-meter { grid-column:1 / -1; height:8px; background:#e9eee9; border-radius:99px; overflow:hidden; }
+      .business-meter span { display:block; height:100%; background:#6b927e; border-radius:99px; }
+      .business-row strong { color:#174b35; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -194,8 +200,8 @@ if page != "Ringkasan":
         unsafe_allow_html=True,
     )
 
-with st.expander("Muat data dashboard", expanded=False):
-    st.caption("Pilih file hasil analisis untuk menampilkan pola keramaian simulasi.")
+with st.expander("Muat data simulasi", expanded=False):
+    st.caption("Dashboard membaca CSV dan JSON dari ZIP; model `.joblib` tidak dijalankan.")
     with st.container(border=True):
         uploaded = st.file_uploader(
             "Pilih file data dashboard (ZIP)",
@@ -267,16 +273,16 @@ if page == "Ringkasan":
     st.markdown('<div class="hero-kicker">GOLFZON · RITZ-CARLTON MEGA KUNINGAN</div><div class="hero-title">Pola keramaian<br>untuk membantu perencanaan</div>', unsafe_allow_html=True)
     st.markdown('<div class="notice-strip">Angka berikut adalah perkiraan dari data simulasi. Gunakan sebagai bahan perencanaan awal; cek jadwal aktual sebelum mengambil keputusan booking.</div>', unsafe_allow_html=True)
     m1, m2, m3 = st.columns(3)
-    m1.metric("Perkiraan penggunaan kapasitas rata-rata", percent(avg_occupancy))
-    m2.metric("Fasilitas paling ramai (rata-rata)", str(busiest_facility["facility"]) + " · " + percent(busiest_facility["occupancy_pct"]))
-    m3.metric("Waktu dengan perkiraan tertinggi", peak_time.strftime("%d %b · %H:%M"))
+    m1.metric("Perkiraan penggunaan kapasitas · gabungan fasilitas", percent(avg_occupancy))
+    m2.metric("Fasilitas paling ramai", str(busiest_facility["facility"]) + " · " + percent(busiest_facility["occupancy_pct"]))
+    m3.metric("Waktu paling ramai", peak_time.strftime("%d %b · %H:%M"))
 
     st.markdown("### Bagaimana pola keramaiannya?")
-    st.caption("Grafik ini menunjukkan perubahan perkiraan penggunaan kapasitas dari waktu ke waktu.")
+    st.caption("Grafik menunjukkan perkiraan bagian kapasitas yang digunakan dari waktu ke waktu.")
     fig = px.line(
         trend.sort_values("slot"), x="slot", y="predicted_occupancy_pct", color="facility",
         color_discrete_map={"GDR": "#343536", "ROUND": "#d6ad32", "VIP": "#668c7c"},
-        labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan penggunaan kapasitas (%)", "facility": "Fasilitas"},
+        labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan kapasitas terpakai (%)", "facility": "Fasilitas"},
     )
     fig.update_traces(line={"width": 2.5})
     fig.update_layout(height=390, margin={"l": 8, "r": 8, "t": 16, "b": 8}, paper_bgcolor="#fffefa", plot_bgcolor="#fffefa", font={"color": "#344139"}, yaxis={"range": [0, 100], "ticksuffix": "%", "gridcolor": "#e5e9e5"}, xaxis={"gridcolor": "rgba(0,0,0,0)"}, legend={"orientation": "h", "y": 1.08, "x": 0}, hovermode="x unified")
@@ -285,14 +291,22 @@ if page == "Ringkasan":
     left, right = st.columns([1, 1.2], gap="large")
     with left:
         st.markdown("### Perbandingan fasilitas")
-        facility_display = facility_summary.rename(columns={"facility": "Fasilitas", "occupancy_pct": "Rata-rata penggunaan kapasitas (%)"})
-        st.dataframe(facility_display.round(1), use_container_width=True, hide_index=True, column_config={"Rata-rata penggunaan kapasitas (%)": st.column_config.ProgressColumn("Perkiraan penggunaan kapasitas", min_value=0, max_value=100, format="%.1f%%")})
+        facility_rows = "".join(
+            f'<div class="business-row"><span>{html.escape(str(row["facility"]))}</span>'
+            f'<strong>{float(row["occupancy_pct"]):.1f}%</strong>'
+            f'<div class="business-meter"><span style="width:{max(0, min(100, float(row["occupancy_pct"]))):.1f}%"></span></div></div>'
+            for _, row in facility_summary.iterrows()
+        )
+        st.markdown(f'<div class="business-table">{facility_rows}</div>', unsafe_allow_html=True)
     with right:
         st.markdown("### Waktu yang perlu diperhatikan")
         busiest = trend.nlargest(5, "predicted_occupancy_pct").copy()
-        busiest["slot"] = busiest["slot"].dt.strftime("%d %b %Y · %H:%M")
-        busiest = busiest.rename(columns={"slot": "Tanggal dan waktu", "facility": "Fasilitas", "predicted_occupancy_pct": "Perkiraan penggunaan kapasitas (%)"})
-        st.dataframe(busiest[["Tanggal dan waktu", "Fasilitas", "Perkiraan penggunaan kapasitas (%)"]].round(1), use_container_width=True, hide_index=True)
+        busy_rows = "".join(
+            f'<div class="business-row"><span>{pd.Timestamp(row["slot"]).strftime("%d %b · %H:%M")} · {html.escape(str(row["facility"]))}</span>'
+            f'<strong>{float(row["predicted_occupancy_pct"]):.1f}%</strong></div>'
+            for _, row in busiest.iterrows()
+        )
+        st.markdown(f'<div class="business-table">{busy_rows}</div>', unsafe_allow_html=True)
     st.caption(f"Perkiraan tertinggi pada contoh ini: fasilitas {busiest_facility['facility']} memiliki rata-rata {float(busiest_facility['occupancy_pct']):.1f}%, sementara puncak satu slot mencapai {float(peak['predicted_occupancy_pct']):.1f}% pada {peak_label}. Data bersifat simulasi, bukan status booking aktual.")
 elif page == "Evaluasi model":
     st.subheader("Evaluasi pada periode holdout")
@@ -324,15 +338,15 @@ elif page == "Evaluasi model":
     st.info(f"Pilihan CV: {primary_model} sebagai metode keseluruhan; {ml_model} sebagai model ML.")
 
 elif page == "Pola keramaian":
-    st.subheader("Lihat pola keramaian")
-    st.caption("Pilih tipe fasilitas dan rentang tanggal. Persentase menunjukkan perkiraan bagian kapasitas yang digunakan; bukan jadwal booking aktual.")
-    selected = primary.copy()
+    st.subheader("Cari waktu yang ramai")
+    st.caption("Pilih tipe fasilitas dan rentang tanggal. Persentase menunjukkan perkiraan bagian kapasitas yang terpakai, bukan ketersediaan booking aktual.")
+    selected = primary.dropna(subset=["slot", "predicted_occupancy_pct"]).copy()
     facilities = sorted(selected["facility"].dropna().unique().tolist())
-    facility = st.selectbox("Pilih fasilitas", facilities)
+    facility = st.selectbox("Tipe fasilitas", facilities)
     selected = selected[selected["facility"].eq(facility)].sort_values("slot")
     dates = selected["slot"].dt.date.dropna().unique().tolist()
     if dates:
-        date_range = st.date_input("Pilih rentang tanggal", value=(min(dates), max(dates)))
+        date_range = st.date_input("Rentang tanggal", value=(min(dates), max(dates)))
         if isinstance(date_range, tuple) and len(date_range) == 2:
             start_date, end_date = date_range
             selected = selected[selected["slot"].dt.date.between(start_date, end_date)]
@@ -341,25 +355,24 @@ elif page == "Pola keramaian":
     else:
         average = float(selected["predicted_occupancy_pct"].mean())
         peak = selected.loc[selected["predicted_occupancy_pct"].idxmax()]
-        a, b = st.columns(2)
         peak_time = pd.Timestamp(peak["slot"])
-        peak_label = peak_time.strftime("%d-%m-%Y pukul %H:%M")
-        a.metric("Perkiraan penggunaan kapasitas rata-rata", percent(average))
-        b.metric("Waktu dengan perkiraan tertinggi", peak_time.strftime("%d-%m-%Y · %H:%M"))
         peak_pct = float(peak["predicted_occupancy_pct"])
+        a, b = st.columns(2)
+        a.metric("Rata-rata kapasitas yang diperkirakan terpakai", percent(average))
+        b.metric("Waktu dengan perkiraan tertinggi", peak_time.strftime("%d-%m-%Y · %H:%M"))
         st.info(
-            f"Untuk fasilitas {facility} pada rentang yang dipilih, rata-rata sekitar {average:.1f}% "
-            f"kapasitas diperkirakan terpakai. Perkiraan tertinggi adalah {peak_pct:.1f}% "
-            f"pada {peak_label}. Ini dapat menjadi bahan awal untuk meninjau kesiapan fasilitas; "
+            f"Untuk tipe fasilitas {facility} pada rentang ini, rata-rata sekitar {average:.1f}% kapasitas "
+            f"diperkirakan digunakan. Perkiraan tertinggi {peak_pct:.1f}% terjadi pada "
+            f"{peak_time.strftime('%d-%m-%Y pukul %H:%M')}. Gunakan sebagai bahan perencanaan awal; "
             "cek jadwal aktual sebelum mengambil keputusan."
         )
         fig = px.line(
             selected, x="slot", y="predicted_occupancy_pct",
-            labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan penggunaan kapasitas (%)"},
+            labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan kapasitas terpakai (%)"},
             color_discrete_sequence=["#2878a5"],
         )
         fig.update_layout(
-            yaxis={"range": [0, 100], "ticksuffix": "%", "title": "Perkiraan kapasitas terpakai", "gridcolor": "#e5e9e5"},
+            yaxis={"range": [0, 100], "ticksuffix": "%", "title": "Bagian kapasitas terpakai", "gridcolor": "#e5e9e5"},
             xaxis={"title": "Tanggal dan waktu", "gridcolor": "#f0f1ed"},
             height=360, paper_bgcolor="#fffefa", plot_bgcolor="#fffefa",
             font={"color": "#344139"}, margin={"l": 12, "r": 12, "t": 20, "b": 16},
@@ -393,6 +406,8 @@ with st.expander("Cara membaca informasi ini"):
         "Hasil ini berasal dari data simulasi, sehingga bukan status slot atau kepastian booking. "
         "Gunakan sebagai bahan perencanaan awal dan cek jadwal booking aktual sebelum mengambil keputusan."
     )
+
+
 
 
 
