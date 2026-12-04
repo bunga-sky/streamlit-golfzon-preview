@@ -90,7 +90,10 @@ st.markdown(
       [data-testid="stFileUploader"] section { border-radius: 14px; border-color: #a9c2b0; }
       div[data-testid="stRadio"] label { color: #244a38; }
       div[data-testid="stDataFrame"] { border: 1px solid #e2eae4; border-radius: 12px; overflow: hidden; }
-      .stCaption { color: #66766c; }
+      .stCaption { color: #526158; }
+      [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p { color: #526158 !important; }
+      [data-baseweb="select"] > div { background:#fffefa !important; color:#202622 !important; border-color:#dfe4dd !important; }
+      [data-testid="stDateInput"] input { background:#fffefa !important; color:#202622 !important; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -191,11 +194,11 @@ if page != "Ringkasan":
         unsafe_allow_html=True,
     )
 
-with st.expander("Paket data", expanded=False):
-    st.caption("Dashboard membaca CSV dan JSON dari ZIP; model `.joblib` tidak dijalankan.")
+with st.expander("Muat data dashboard", expanded=False):
+    st.caption("Pilih file hasil analisis untuk menampilkan pola keramaian simulasi.")
     with st.container(border=True):
         uploaded = st.file_uploader(
-            "Unggah ZIP hasil Colab",
+            "Pilih file data dashboard (ZIP)",
             type=["zip"],
             help=f"Pilih {PACKAGE_NAME} yang berisi CSV hasil pipeline dan metadata.",
         )
@@ -242,7 +245,7 @@ source_records = meta.get("source_shape", [None])[0]
 
 if page != "Ringkasan":
     st.markdown(
-        '<div class="notice-strip">ⓘ Data simulasi · Prediksi adalah perkiraan rata-rata unit terpakai, bukan ketersediaan booking aktual.</div>',
+        '<div class="notice-strip">ⓘ Data simulasi · Persentase menunjukkan perkiraan kapasitas fasilitas yang digunakan, bukan ketersediaan booking aktual.</div>',
         unsafe_allow_html=True,
     )
 
@@ -264,32 +267,32 @@ if page == "Ringkasan":
     st.markdown('<div class="hero-kicker">GOLFZON · RITZ-CARLTON MEGA KUNINGAN</div><div class="hero-title">Pola keramaian<br>untuk membantu perencanaan</div>', unsafe_allow_html=True)
     st.markdown('<div class="notice-strip">Angka berikut adalah perkiraan dari data simulasi. Gunakan sebagai bahan perencanaan awal; cek jadwal aktual sebelum mengambil keputusan booking.</div>', unsafe_allow_html=True)
     m1, m2, m3 = st.columns(3)
-    m1.metric("Perkiraan okupansi rata-rata", percent(avg_occupancy))
-    m2.metric("Fasilitas dengan rata-rata tertinggi", str(busiest_facility["facility"]))
+    m1.metric("Perkiraan penggunaan kapasitas rata-rata", percent(avg_occupancy))
+    m2.metric("Fasilitas paling ramai (rata-rata)", str(busiest_facility["facility"]) + " · " + percent(busiest_facility["occupancy_pct"]))
     m3.metric("Waktu dengan perkiraan tertinggi", peak_time.strftime("%d %b · %H:%M"))
 
     st.markdown("### Bagaimana pola keramaiannya?")
-    st.caption("Bandingkan perkiraan okupansi tiap fasilitas sepanjang waktu.")
+    st.caption("Grafik ini menunjukkan perubahan perkiraan penggunaan kapasitas dari waktu ke waktu.")
     fig = px.line(
         trend.sort_values("slot"), x="slot", y="predicted_occupancy_pct", color="facility",
         color_discrete_map={"GDR": "#343536", "ROUND": "#d6ad32", "VIP": "#668c7c"},
-        labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan okupansi (%)", "facility": "Fasilitas"},
+        labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan penggunaan kapasitas (%)", "facility": "Fasilitas"},
     )
     fig.update_traces(line={"width": 2.5})
-    fig.update_layout(height=390, margin={"l": 8, "r": 8, "t": 16, "b": 8}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", yaxis={"range": [0, 100], "ticksuffix": "%", "gridcolor": "#eeeae0"}, xaxis={"gridcolor": "rgba(0,0,0,0)"}, legend={"orientation": "h", "y": 1.08, "x": 0}, hovermode="x unified")
+    fig.update_layout(height=390, margin={"l": 8, "r": 8, "t": 16, "b": 8}, paper_bgcolor="#fffefa", plot_bgcolor="#fffefa", font={"color": "#344139"}, yaxis={"range": [0, 100], "ticksuffix": "%", "gridcolor": "#e5e9e5"}, xaxis={"gridcolor": "rgba(0,0,0,0)"}, legend={"orientation": "h", "y": 1.08, "x": 0}, hovermode="x unified")
     st.plotly_chart(fig, use_container_width=True)
 
     left, right = st.columns([1, 1.2], gap="large")
     with left:
         st.markdown("### Perbandingan fasilitas")
-        facility_display = facility_summary.rename(columns={"facility": "Fasilitas", "occupancy_pct": "Rata-rata okupansi (%)"})
-        st.dataframe(facility_display.round(1), use_container_width=True, hide_index=True, column_config={"Rata-rata okupansi (%)": st.column_config.ProgressColumn("Perkiraan okupansi", min_value=0, max_value=100, format="%.1f%%")})
+        facility_display = facility_summary.rename(columns={"facility": "Fasilitas", "occupancy_pct": "Rata-rata penggunaan kapasitas (%)"})
+        st.dataframe(facility_display.round(1), use_container_width=True, hide_index=True, column_config={"Rata-rata penggunaan kapasitas (%)": st.column_config.ProgressColumn("Perkiraan penggunaan kapasitas", min_value=0, max_value=100, format="%.1f%%")})
     with right:
         st.markdown("### Waktu yang perlu diperhatikan")
         busiest = trend.nlargest(5, "predicted_occupancy_pct").copy()
         busiest["slot"] = busiest["slot"].dt.strftime("%d %b %Y · %H:%M")
-        busiest = busiest.rename(columns={"slot": "Tanggal dan waktu", "facility": "Fasilitas", "predicted_occupancy_pct": "Perkiraan okupansi (%)"})
-        st.dataframe(busiest[["Tanggal dan waktu", "Fasilitas", "Perkiraan okupansi (%)"]].round(1), use_container_width=True, hide_index=True)
+        busiest = busiest.rename(columns={"slot": "Tanggal dan waktu", "facility": "Fasilitas", "predicted_occupancy_pct": "Perkiraan penggunaan kapasitas (%)"})
+        st.dataframe(busiest[["Tanggal dan waktu", "Fasilitas", "Perkiraan penggunaan kapasitas (%)"]].round(1), use_container_width=True, hide_index=True)
     st.caption(f"Perkiraan tertinggi pada contoh ini: fasilitas {busiest_facility['facility']} memiliki rata-rata {float(busiest_facility['occupancy_pct']):.1f}%, sementara puncak satu slot mencapai {float(peak['predicted_occupancy_pct']):.1f}% pada {peak_label}. Data bersifat simulasi, bukan status booking aktual.")
 elif page == "Evaluasi model":
     st.subheader("Evaluasi pada periode holdout")
@@ -322,7 +325,7 @@ elif page == "Evaluasi model":
 
 elif page == "Pola keramaian":
     st.subheader("Lihat pola keramaian")
-    st.caption("Pilih fasilitas dan rentang tanggal untuk melihat perkiraan okupansi. Angka ini berasal dari simulasi, bukan jadwal booking aktual.")
+    st.caption("Pilih tipe fasilitas dan rentang tanggal. Persentase menunjukkan perkiraan bagian kapasitas yang digunakan; bukan jadwal booking aktual.")
     selected = primary.copy()
     facilities = sorted(selected["facility"].dropna().unique().tolist())
     facility = st.selectbox("Pilih fasilitas", facilities)
@@ -339,10 +342,28 @@ elif page == "Pola keramaian":
         average = float(selected["predicted_occupancy_pct"].mean())
         peak = selected.loc[selected["predicted_occupancy_pct"].idxmax()]
         a, b = st.columns(2)
-        a.metric("Perkiraan okupansi rata-rata", percent(average))
-        b.metric("Waktu paling ramai", pd.Timestamp(peak["slot"]).strftime("%d %b · %H:%M"))
-        fig = px.line(selected, x="slot", y="predicted_occupancy_pct", labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan okupansi (%)"})
-        fig.update_layout(yaxis={"range": [0, 100], "ticksuffix": "%"}, height=360)
+        peak_time = pd.Timestamp(peak["slot"])
+        peak_label = peak_time.strftime("%d-%m-%Y pukul %H:%M")
+        a.metric("Perkiraan penggunaan kapasitas rata-rata", percent(average))
+        b.metric("Waktu dengan perkiraan tertinggi", peak_time.strftime("%d-%m-%Y · %H:%M"))
+        peak_pct = float(peak["predicted_occupancy_pct"])
+        st.info(
+            f"Untuk fasilitas {facility} pada rentang yang dipilih, rata-rata sekitar {average:.1f}% "
+            f"kapasitas diperkirakan terpakai. Perkiraan tertinggi adalah {peak_pct:.1f}% "
+            f"pada {peak_label}. Ini dapat menjadi bahan awal untuk meninjau kesiapan fasilitas; "
+            "cek jadwal aktual sebelum mengambil keputusan."
+        )
+        fig = px.line(
+            selected, x="slot", y="predicted_occupancy_pct",
+            labels={"slot": "Tanggal dan waktu", "predicted_occupancy_pct": "Perkiraan penggunaan kapasitas (%)"},
+            color_discrete_sequence=["#2878a5"],
+        )
+        fig.update_layout(
+            yaxis={"range": [0, 100], "ticksuffix": "%", "title": "Perkiraan kapasitas terpakai", "gridcolor": "#e5e9e5"},
+            xaxis={"title": "Tanggal dan waktu", "gridcolor": "#f0f1ed"},
+            height=360, paper_bgcolor="#fffefa", plot_bgcolor="#fffefa",
+            font={"color": "#344139"}, margin={"l": 12, "r": 12, "t": 20, "b": 16},
+        )
         st.plotly_chart(fig, use_container_width=True)
 elif page == "Audit data":
     st.subheader("Pemeriksaan kualitas data")
@@ -365,13 +386,16 @@ elif page == "Audit data":
     else:
         st.error("Format audit_rules.csv tidak sesuai dengan yang diharapkan.")
 
-with st.expander("Tentang dashboard dan batas penggunaan"):
+with st.expander("Cara membaca informasi ini"):
     st.write(
-        "Dashboard menampilkan hasil ekspor paket pipeline. Untuk ketersediaan slot dan mencegah "
-        "bentrok, aplikasi booking harus tetap memeriksa database jadwal aktual. Kapasitas dan jam "
-        "operasional di sini adalah asumsi simulasi yang perlu dikonfirmasi sebelum penggunaan nyata."
+        "Persentase menunjukkan perkiraan bagian kapasitas fasilitas yang digunakan. "
+        "Contohnya, 50% berarti kira-kira setengah kapasitas diperkirakan terpakai. "
+        "Hasil ini berasal dari data simulasi, sehingga bukan status slot atau kepastian booking. "
+        "Gunakan sebagai bahan perencanaan awal dan cek jadwal booking aktual sebelum mengambil keputusan."
     )
-    st.caption(f"Versi paket: {meta.get('revision', 'tidak tercatat')} · Sumber: {meta.get('source_file', 'tidak tercatat')}")
+
+
+
 
 
 
